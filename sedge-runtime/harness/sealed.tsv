@@ -14,7 +14,7 @@ environment/starter/src/runtime/mod.rs	57880042eef66e13
 environment/starter/tests/public_api.rs	ed4b005ec524d5d6
 environment/task.toml	490250c1add66446
 grader/Cargo.toml	0fc1710eb7d0d0ef
-grader/src/main.rs	6ac15fbdbe4163d8
+grader/src/main.rs	e3622af759d7b58d
 harness/bench.rs	b8375892fd2e81e9
 harness/hidden_tests/hidden_contracts.rs	a712957ebbb31b7d
 harness/mutants/m1_early_timer.rs	771517658c2489c2

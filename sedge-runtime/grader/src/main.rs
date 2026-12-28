@@ -227,6 +227,19 @@ fn cargo(log_path: &Path, workdir: &Path, args: &[&str], timeout_secs: u64, capt
 
 fn git_apply(log_path: &Path, dir: &Path, patch: &Path, capture_path: &Path) -> Result<(), String> {
     let absolute = fs::canonicalize(patch).map_err(|error| format!("cannot resolve patch {}: {error}", patch.display()))?;
+    // Isolate from any enclosing git work tree (for example when the package
+    // itself is a clone): make the temporary copy its own repository so that
+    // patch paths resolve relative to the copy, never to the parent checkout.
+    let init_capture = capture_path.with_file_name("git-init.log");
+    let init_args = vec!["init".to_string(), "-q".to_string()];
+    let init = run_command("git", &init_args, dir, 30, &init_capture);
+    if init.code != Some(0) {
+        return Err(format!(
+            "git init failed in {}: {}",
+            dir.display(),
+            init.output.chars().take(300).collect::<String>()
+        ));
+    }
     let args = vec![
         "apply".to_string(),
         "--whitespace=nowarn".to_string(),
