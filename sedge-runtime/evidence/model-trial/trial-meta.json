@@ -1,0 +1,58 @@
+{
+  "model": "DeepSeek V4.1 Flash",
+  "provider": "opencode1010 (fresh isolated subagent context)",
+  "date": "2026-12-28",
+  "timezone": "Asia/Shanghai",
+  "start_local": "22:51",
+  "end_local": "23:21",
+  "elapsed_minutes": 30,
+  "time_limit_minutes": 120,
+  "offline": true,
+  "offline_note": "No web or external lookup tools were available to the trial solver; it was restricted to the isolated trial directory containing only instruction.md and the starter crate. The Docker image used for builds was locally pre-pulled.",
+  "allowed_inputs": [
+    "instruction.md",
+    "starter crate (environment/starter contents)"
+  ],
+  "withheld": [
+    "harness/ hidden contract tests",
+    "harness/mutants",
+    "harness/bench.rs authoritative copy",
+    "grader",
+    "reference patch",
+    "rubric",
+    "evidence"
+  ],
+  "delivered_files": [
+    "src/runtime/mod.rs",
+    "tests/semantics.rs"
+  ],
+  "added_tests": 10,
+  "solver_self_report": {
+    "tests_passed": 16,
+    "tests_failed": 0,
+    "fmt_ok": true,
+    "clippy_ok": true,
+    "throughput_ratio": 7.74,
+    "wake_p99_ratio": 0.0637,
+    "timer_ratio": 0.266,
+    "note": "Self-measured by the trial solver on its own non-authoritative bench binary copies; see answer.md."
+  },
+  "authoritative_rerun": {
+    "score": 85,
+    "pass": false,
+    "components": {
+      "functional": 25,
+      "performance": 25,
+      "test_quality": 15,
+      "scope": 10,
+      "style": 10
+    },
+    "throughput_ratio": 6.4418,
+    "wake_p99_ratio": 0.5579,
+    "timer_ratio": 0.2613,
+    "rss_peak_mib": 31.051,
+    "blocking": [],
+    "gate_note": "Throughput and timer gates, all functional groups, test quality, scope and style passed. The wake p99 gate (<= 0.50x) was missed: starter median p99 37.9-44 ms across the candidate runs versus candidate median p99 19.1-23 ms (ratios 0.5035 and 0.5579 on two sealed independent runs). The trial solver's patch uses 16 shards and a batch-of-64 worker take policy; its tail latency under the authoritative 8-producer harness was higher than its own self-measurement."
+  },
+  "outcome_note": "the trial solver's patch was scored by the authoritative sealed grader in the same 4-CPU / 4-GiB container; it scored 85/100 on the final run (and 85/100 on the earlier run) and did not meet the 90-point pass rule because the wake p99 gate was missed."
+}

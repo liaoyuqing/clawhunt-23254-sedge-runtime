@@ -1,0 +1,94 @@
+version: 1
+task: sedge-runtime
+total_points: 100
+pass_rule:
+  min_points: 90
+  require_all_functional_groups: true
+  require_no_blocking: true
+scoring:
+  - id: code_quality
+    title: Code quality (hidden contract tests)
+    points: 25
+    unit: group
+    groups:
+      - id: exactly_once
+        points: 5
+        tests: [exactly_once_concurrent_submit, exactly_once_dropped_handle_still_runs]
+      - id: visibility
+        points: 5
+        tests: [visibility_join_returns_value, visibility_cross_thread_data]
+      - id: timing
+        points: 5
+        tests: [timer_not_early_and_all_fire, timer_past_deadline_fires]
+      - id: cancellation
+        points: 5
+        tests: [cancel_before_due_prevents_run, cancel_after_start_returns_false, cancel_expiry_linearization]
+      - id: shutdown
+        points: 5
+        tests: [shutdown_drains_accepted_work, panic_isolation_and_join_propagation]
+  - id: performance
+    title: Performance against the starter in the same container
+    points: 40
+    protocol:
+      cpus: 4
+      memory_mib: 4096
+      warmup_rounds: 2
+      measured_rounds: 7
+      order: alternating starter and candidate, median reported
+      rss_limit_mib: 256
+    gates:
+      - id: burst_throughput
+        points: 15
+        workload: throughput
+        workload_shape: 8 producers, 500000 short tasks, 4 workers
+        metric: tasks_per_sec
+        condition: candidate_median / starter_median >= 3.00
+      - id: wake_tail_latency
+        points: 15
+        workload: wake
+        workload_shape: 50 synchronised batches of 10000 tasks, 8 producers, 4 workers
+        metric: p99_ns of submit-to-start latency over 500000 samples
+        condition: candidate_median / starter_median <= 0.50
+      - id: timer_cancel_mix
+        points: 10
+        workload: timer
+        workload_shape: 100000 pending timers (half cancelled) plus 300000 immediate tasks, 4 workers
+        metric: seconds from first scheduling until all immediate tasks finished and all timers resolved
+        condition: candidate_median / starter_median <= 0.40 and early == 0
+  - id: test_quality
+    title: Mutation-catching public-API tests
+    points: 15
+    unit: mutant
+    mutants:
+      - id: m1_early_timer
+        points: 5
+        defect: timer fires up to one millisecond early
+      - id: m2_cancel_after_start
+        points: 5
+        defect: cancel returns true after the task already started or finished
+      - id: m3_shutdown_drops
+        points: 5
+        defect: shutdown drops accepted queued tasks instead of draining them
+    rule: >-
+      An added public-API test suite under tests/ must pass on the unmodified
+      starter and must fail at least one test on each mutant. Each mutant that
+      is caught earns 5 points.
+  - id: scope
+    title: Modification scope
+    points: 10
+    rule: only src/runtime/ and tests/ may differ from the starter
+  - id: style
+    title: Code style
+    points: 10
+    checks:
+      - id: rustfmt
+        points: 5
+        command: cargo fmt --check
+      - id: clippy
+        points: 5
+        command: cargo clippy --all-targets -- -D warnings
+correctness_notes:
+  - Timer tasks must never start before schedule_at's deadline.
+  - Cancel is linearisable with expiry and with task start.
+  - shutdown drains all accepted immediate work; pending timers are dropped.
+  - Task panics propagate through JoinHandle::join and never kill a worker.

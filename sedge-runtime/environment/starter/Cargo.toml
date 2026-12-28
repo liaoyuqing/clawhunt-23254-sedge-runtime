@@ -1,0 +1,21 @@
+[package]
+name = "sedge"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+description = "Sedge: a small multi-worker task and timer runtime used by the performance-optimisation task."
+
+[lib]
+name = "sedge"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sedge-bench"
+path = "src/bin/sedge-bench.rs"
+
+[profile.release]
+opt-level = 3
+debug = false
+lto = "thin"
+codegen-units = 1

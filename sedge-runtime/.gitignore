@@ -1,0 +1,5 @@
+/target/
+/eval-tmp/
+/grader/target/
+/grader/Cargo.lock
+*.log~

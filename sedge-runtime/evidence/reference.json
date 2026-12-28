@@ -1,0 +1,20 @@
+{
+  "schema": "sedge-eval-v1",
+  "arm": "reference",
+  "generated_at_unix": 1798472344,
+  "score": 100,
+  "pass": true,
+  "components": {"functional": 25, "performance": 40, "test_quality": 15, "scope": 10, "style": 10},
+  "functional_groups": [{"name":"exactly_once","points":5,"tests_passed":2,"tests_total":2},{"name":"visibility","points":5,"tests_passed":2,"tests_total":2},{"name":"timing","points":5,"tests_passed":2,"tests_total":2},{"name":"cancellation","points":5,"tests_passed":3,"tests_total":3},{"name":"shutdown","points":5,"tests_passed":2,"tests_total":2}],
+  "style": {"fmt": true, "clippy": true},
+  "scope": {"out_of_scope": []},
+  "changed_files": ["src/runtime/mod.rs","tests/contract_extra.rs"],
+  "performance": [{"workload":"throughput","starter_median_tasks_per_sec":511445.990,"candidate_median_tasks_per_sec":2021819.222,"ratio":3.9531,"threshold":3.0,"points":15,"max":15},{"workload":"wake","starter_median_p99_ns":45800952,"candidate_median_p99_ns":8225744,"ratio":0.1796,"threshold":0.5,"points":15,"max":15},{"workload":"timer","starter_median_seconds":0.958735,"candidate_median_seconds":0.321182,"ratio":0.3350,"threshold":0.4,"points":10,"max":10,"early":0}],
+  "performance_ratios": {"throughput": 3.9531, "wake_p99": 0.1796, "timer": 0.3350},
+  "rss_peak_mib": 35.133,
+  "test_quality": {"added_tests": 3, "candidate_tests_pass_on_starter": true, "mutants": [{"name":"m1_early_timer","caught":true},{"name":"m2_cancel_after_start","caught":true},{"name":"m3_shutdown_drops","caught":true}]},
+  "blocking": [],
+  "baseline_public_api_ok": true,
+  "bench_rounds": 7,
+  "logs": "evidence/build.log"
+}

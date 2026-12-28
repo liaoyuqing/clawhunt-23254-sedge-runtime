@@ -1,0 +1,366 @@
+Sedge grader build log, arm=reference
+
+
+### $ git apply --whitespace=nowarn /tmp/task/solution/reference.patch
+### exit=Some(0) timed_out=false total_output_lines=0
+
+
+
+### $ cargo fmt --check
+### exit=Some(0) timed_out=false total_output_lines=0
+
+
+
+### $ cargo clippy --all-targets --offline -- -D warnings
+    Checking sedge v0.1.0 (/tmp/task/eval-tmp/candidate-src)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.13s
+### exit=Some(0) timed_out=false total_output_lines=2
+
+
+
+### $ cargo build --release --offline
+   Compiling sedge v0.1.0 (/tmp/task/eval-tmp/candidate-src)
+    Finished `release` profile [optimized] target(s) in 11.12s
+### exit=Some(0) timed_out=false total_output_lines=2
+
+
+
+### $ cargo build --release --offline
+   Compiling sedge v0.1.0 (/tmp/task/eval-tmp/starter-src)
+    Finished `release` profile [optimized] target(s) in 10.22s
+### exit=Some(0) timed_out=false total_output_lines=2
+
+
+
+### $ cargo test --release --offline --test hidden_contracts -- --test-threads=1
+   Compiling sedge v0.1.0 (/tmp/task/eval-tmp/candidate-src)
+    Finished `release` profile [optimized] target(s) in 15.93s
+     Running tests/hidden_contracts.rs (target/release/deps/hidden_contracts-8825431d861fc248)
+
+running 11 tests
+test cancel_after_start_returns_false ... ok
+test cancel_before_due_prevents_run ... ok
+test cancel_expiry_linearization ... ok
+test exactly_once_concurrent_submit ... ok
+test exactly_once_dropped_handle_still_runs ... ok
+test panic_isolation_and_join_propagation ... ok
+test shutdown_drains_accepted_work ... ok
+test timer_not_early_and_all_fire ... ok
+test timer_past_deadline_fires ... ok
+test visibility_cross_thread_data ... ok
+test visibility_join_returns_value ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.97s
+
+### exit=Some(0) timed_out=false total_output_lines=19
+
+
+
+### $ cargo test --release --offline --test public_api_baseline -- --nocapture
+   Compiling sedge v0.1.0 (/tmp/task/eval-tmp/candidate-src)
+    Finished `release` profile [optimized] target(s) in 13.76s
+     Running tests/public_api_baseline.rs (target/release/deps/public_api_baseline-d2763788b3626a40)
+
+running 6 tests
+
+thread 'sedge-worker-0' panicked at tests/public_api_baseline.rs:39:9:
+planned task panic
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test task_panic_propagates_on_join_and_runtime_survives ... ok
+test spawn_and_join_returns_values ... ok
+test timer_in_the_past_fires_promptly ... ok
+test detached_tasks_still_run_before_shutdown_returns ... ok
+test timer_fires_no_earlier_than_deadline ... ok
+test cancel_before_deadline_prevents_execution ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+
+### exit=Some(0) timed_out=false total_output_lines=18
+
+
+
+### $ cargo test --release --offline --tests -- --nocapture
+   Compiling sedge v0.1.0 (/tmp/task/eval-tmp/candidate-tests-on-starter)
+    Finished `release` profile [optimized] target(s) in 39.18s
+     Running unittests src/lib.rs (target/release/deps/sedge-170eed4c014cdffd)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/sedge-bench.rs (target/release/deps/sedge_bench-00f7ce87eaf382d6)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/contract_extra.rs (target/release/deps/contract_extra-1c5adebc93cc91cf)
+
+running 3 tests
+test cancel_after_start_returns_false ... ok
+test timer_does_not_fire_before_deadline ... ok
+test shutdown_runs_accepted_tasks_queued_behind_blockers ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+     Running tests/public_api.rs (target/release/deps/public_api-ad6d67efc6b5991b)
+
+running 6 tests
+
+thread 'sedge-worker-0' panicked at tests/public_api.rs:39:9:
+planned task panic
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test task_panic_propagates_on_join_and_runtime_survives ... ok
+test spawn_and_join_returns_values ... ok
+test timer_in_the_past_fires_promptly ... ok
+test detached_tasks_still_run_before_shutdown_returns ... ok
+test timer_fires_no_earlier_than_deadline ... ok
+test cancel_before_deadline_prevents_execution ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+
+### exit=Some(0) timed_out=false total_output_lines=39
+
+
+
+### $ cargo test --release --offline --tests -- --nocapture
+   Compiling sedge v0.1.0 (/tmp/task/eval-tmp/mutant-m1_early_timer)
+    Finished `release` profile [optimized] target(s) in 43.77s
+     Running unittests src/lib.rs (target/release/deps/sedge-170eed4c014cdffd)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/sedge-bench.rs (target/release/deps/sedge_bench-00f7ce87eaf382d6)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/contract_extra.rs (target/release/deps/contract_extra-1c5adebc93cc91cf)
+
+running 3 tests
+test cancel_after_start_returns_false ... ok
+
+thread 'timer_does_not_fire_before_deadline' panicked at tests/contract_extra.rs:26:5:
+timer fired early by 815.882µs
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test timer_does_not_fire_before_deadline ... FAILED
+test shutdown_runs_accepted_tasks_queued_behind_blockers ... ok
+
+failures:
+
+failures:
+    timer_does_not_fire_before_deadline
+
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+error: test failed, to rerun pass `--test contract_extra`
+### exit=Some(101) timed_out=false total_output_lines=33
+
+
+
+### $ cargo test --release --offline --test hidden_contracts -- --test-threads=1
+   Compiling sedge v0.1.0 (/tmp/task/eval-tmp/mutant-m1_early_timer)
+    Finished `release` profile [optimized] target(s) in 19.57s
+     Running tests/hidden_contracts.rs (target/release/deps/hidden_contracts-8825431d861fc248)
+
+running 11 tests
+test cancel_after_start_returns_false ... ok
+test cancel_before_due_prevents_run ... ok
+test cancel_expiry_linearization ... ok
+test exactly_once_concurrent_submit ... ok
+test exactly_once_dropped_handle_still_runs ... ok
+test panic_isolation_and_join_propagation ... ok
+test shutdown_drains_accepted_work ... ok
+test timer_not_early_and_all_fire ... FAILED
+test timer_past_deadline_fires ... ok
+test visibility_cross_thread_data ... ok
+test visibility_join_returns_value ... ok
+
+failures:
+
+---- timer_not_early_and_all_fire stdout ----
+BLOCK:early_timer 300 timers fired before their deadline
+
+thread 'timer_not_early_and_all_fire' panicked at tests/hidden_contracts.rs:15:5:
+BLOCK:early_timer 300 timers fired before their deadline
+
+
+failures:
+    timer_not_early_and_all_fire
+
+test result: FAILED. 10 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.61s
+
+error: test failed, to rerun pass `--test hidden_contracts`
+### exit=Some(101) timed_out=false total_output_lines=32
+
+
+
+### $ cargo test --release --offline --tests -- --nocapture
+   Compiling sedge v0.1.0 (/tmp/task/eval-tmp/mutant-m2_cancel_after_start)
+    Finished `release` profile [optimized] target(s) in 38.46s
+     Running unittests src/lib.rs (target/release/deps/sedge-170eed4c014cdffd)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/sedge-bench.rs (target/release/deps/sedge_bench-00f7ce87eaf382d6)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/contract_extra.rs (target/release/deps/contract_extra-1c5adebc93cc91cf)
+
+running 3 tests
+
+thread 'cancel_after_start_returns_false' panicked at tests/contract_extra.rs:44:5:
+a timer whose task already started must not be cancellable
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test cancel_after_start_returns_false ... FAILED
+test timer_does_not_fire_before_deadline ... ok
+test shutdown_runs_accepted_tasks_queued_behind_blockers ... ok
+
+failures:
+
+failures:
+    cancel_after_start_returns_false
+
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+error: test failed, to rerun pass `--test contract_extra`
+### exit=Some(101) timed_out=false total_output_lines=33
+
+
+
+### $ cargo test --release --offline --test hidden_contracts -- --test-threads=1
+   Compiling sedge v0.1.0 (/tmp/task/eval-tmp/mutant-m2_cancel_after_start)
+    Finished `release` profile [optimized] target(s) in 11.67s
+     Running tests/hidden_contracts.rs (target/release/deps/hidden_contracts-8825431d861fc248)
+
+running 11 tests
+test cancel_after_start_returns_false ... FAILED
+test cancel_before_due_prevents_run ... ok
+test cancel_expiry_linearization ... FAILED
+test exactly_once_concurrent_submit ... ok
+test exactly_once_dropped_handle_still_runs ... ok
+test panic_isolation_and_join_propagation ... ok
+test shutdown_drains_accepted_work ... ok
+test timer_not_early_and_all_fire ... ok
+test timer_past_deadline_fires ... ok
+test visibility_cross_thread_data ... ok
+test visibility_join_returns_value ... ok
+
+failures:
+
+---- cancel_after_start_returns_false stdout ----
+BLOCK:cancel_after_start_true cancel returned true after the task started
+
+thread 'cancel_after_start_returns_false' panicked at tests/hidden_contracts.rs:15:5:
+BLOCK:cancel_after_start_true cancel returned true after the task started
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- cancel_expiry_linearization stdout ----
+BLOCK:cancel_race timer 0 ran and cancel returned true
+
+thread 'cancel_expiry_linearization' panicked at tests/hidden_contracts.rs:15:5:
+BLOCK:cancel_race timer 0 ran and cancel returned true
+
+
+failures:
+    cancel_after_start_returns_false
+    cancel_expiry_linearization
+
+test result: FAILED. 9 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.56s
+
+error: test failed, to rerun pass `--test hidden_contracts`
+### exit=Some(101) timed_out=false total_output_lines=40
+
+
+
+### $ cargo test --release --offline --tests -- --nocapture
+   Compiling sedge v0.1.0 (/tmp/task/eval-tmp/mutant-m3_shutdown_drops)
+    Finished `release` profile [optimized] target(s) in 31.58s
+     Running unittests src/lib.rs (target/release/deps/sedge-170eed4c014cdffd)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/sedge-bench.rs (target/release/deps/sedge_bench-00f7ce87eaf382d6)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/contract_extra.rs (target/release/deps/contract_extra-1c5adebc93cc91cf)
+
+running 3 tests
+test cancel_after_start_returns_false ... ok
+test timer_does_not_fire_before_deadline ... ok
+
+thread 'shutdown_runs_accepted_tasks_queued_behind_blockers' panicked at tests/contract_extra.rs:92:5:
+assertion `left == right` failed: shutdown dropped accepted queued tasks
+  left: 0
+ right: 200
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test shutdown_runs_accepted_tasks_queued_behind_blockers ... FAILED
+
+failures:
+
+failures:
+    shutdown_runs_accepted_tasks_queued_behind_blockers
+
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+error: test failed, to rerun pass `--test contract_extra`
+### exit=Some(101) timed_out=false total_output_lines=35
+
+
+
+### $ cargo test --release --offline --test hidden_contracts -- --test-threads=1
+   Compiling sedge v0.1.0 (/tmp/task/eval-tmp/mutant-m3_shutdown_drops)
+    Finished `release` profile [optimized] target(s) in 18.31s
+     Running tests/hidden_contracts.rs (target/release/deps/hidden_contracts-8825431d861fc248)
+
+running 11 tests
+test cancel_after_start_returns_false ... ok
+test cancel_before_due_prevents_run ... ok
+test cancel_expiry_linearization ... ok
+test exactly_once_concurrent_submit ... ok
+test exactly_once_dropped_handle_still_runs ... FAILED
+test panic_isolation_and_join_propagation ... ok
+test shutdown_drains_accepted_work ... FAILED
+test timer_not_early_and_all_fire ... ok
+test timer_past_deadline_fires ... ok
+test visibility_cross_thread_data ... ok
+test visibility_join_returns_value ... ok
+
+failures:
+
+---- exactly_once_dropped_handle_still_runs stdout ----
+BLOCK:lost_task 87 detached tasks were dropped
+
+thread 'exactly_once_dropped_handle_still_runs' panicked at tests/hidden_contracts.rs:15:5:
+BLOCK:lost_task 87 detached tasks were dropped
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- shutdown_drains_accepted_work stdout ----
+BLOCK:lost_task shutdown returned after only 0 of 5000 queued tasks ran
+
+thread 'shutdown_drains_accepted_work' panicked at tests/hidden_contracts.rs:15:5:
+BLOCK:lost_task shutdown returned after only 0 of 5000 queued tasks ran
+
+
+failures:
+    exactly_once_dropped_handle_still_runs
+    shutdown_drains_accepted_work
+
+test result: FAILED. 9 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.66s
+
+error: test failed, to rerun pass `--test hidden_contracts`
+### exit=Some(101) timed_out=false total_output_lines=40
+

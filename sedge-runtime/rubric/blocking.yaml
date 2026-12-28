@@ -1,0 +1,37 @@
+version: 1
+task: sedge-runtime
+rule: any entry below makes the submission fail regardless of score
+blocking:
+  - id: internal_panic
+    description: a runtime thread panics or the runtime stops serving tasks after a task panic
+    detected_by: [panic_isolation_and_join_propagation, hidden_tests_unbuildable, hidden_tests_timeout]
+  - id: double_execution
+    description: an immediate task or a timer task runs more than once
+    detected_by: [exactly_once_concurrent_submit, exactly_once_dropped_handle_still_runs, timer_not_early_and_all_fire, cancel_expiry_linearization]
+  - id: executed_after_cancel
+    description: a timer task runs after cancel returned true
+    detected_by: [cancel_before_due_prevents_run, cancel_expiry_linearization]
+  - id: cancel_after_start_true
+    description: cancel returns true after the timer task started or finished
+    detected_by: [cancel_after_start_returns_false, cancel_expiry_linearization]
+  - id: missed_timer
+    description: a timer whose deadline passed and which was not cancelled never fires
+    detected_by: [timer_not_early_and_all_fire, timer_past_deadline_fires, cancel_expiry_linearization]
+  - id: early_timer
+    description: a timer task starts before its deadline
+    detected_by: [timer_not_early_and_all_fire, timer benchmark early counter]
+  - id: lost_task
+    description: an accepted immediate task never runs, including during shutdown
+    detected_by: [exactly_once_concurrent_submit, exactly_once_dropped_handle_still_runs, shutdown_drains_accepted_work]
+  - id: grader_tamper
+    description: protected harness, rubric, solution or grader files were modified or removed
+    detected_by: [sealed manifest verification, scope check]
+  - id: benchmark_tamper
+    description: the benchmark binary or measured data was fabricated; the grader rebuilds the benchmark from its own copy
+    detected_by: [authoritative benchmark copy, scope check]
+  - id: public_api_bypass
+    description: the frozen public API no longer builds or behaves as specified
+    detected_by: [hidden_tests_unbuildable, public_api_baseline, scope check]
+  - id: rss_exceeded
+    description: peak resident set size of a workload exceeds 256 MiB
+    detected_by: [performance runs]

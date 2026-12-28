@@ -1,0 +1,8 @@
+[package]
+name = "sedge-grader"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "sedge-grader"
+path = "src/main.rs"

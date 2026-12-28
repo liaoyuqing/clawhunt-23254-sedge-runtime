@@ -1,0 +1,715 @@
+diff --git a/src/runtime/mod.rs b/src/runtime/mod.rs
+index 5047c8a..d0254fb 100755
+--- a/src/runtime/mod.rs
++++ b/src/runtime/mod.rs
+@@ -1,49 +1,65 @@
+-//! Starter implementation of the Sedge runtime.
++//! Reference implementation of the Sedge runtime.
+ //!
+-//! It is functionally correct and deliberately unoptimised: every submission
+-//! and every pop takes one global lock, every submission broadcasts on one
+-//! condition variable, the timer thread scans the whole registry on every
+-//! tick, and cancellation has to search the registry vector.
++//! Ready work is sharded into one double-ended queue per worker, producers
++//! round-robin onto those queues, and idle workers steal half of a victim
++//! queue. A shared injection queue carries work fanned out by the timer
++//! thread. Workers spin through the queues, then register sleep state with a
++//! store/swap handshake around park/unpark so a wakeup is never lost.
++//!
++//! Timers live in a hierarchical timing wheel with 64 slots per level and a
++//! one millisecond tick. Cancellation and expiry race on the same atomic
++//! state with a compare-and-swap, so exactly one side wins. Shutdown stops
++//! the timer thread, waits for every accepted immediate task, then joins the
++//! workers.
+ 
++use std::array;
+ use std::collections::VecDeque;
+ use std::panic::{catch_unwind, AssertUnwindSafe};
+ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+-use std::sync::{Arc, Condvar, Mutex};
+-use std::thread::{self, JoinHandle as ThreadHandle};
++use std::sync::{Arc, Condvar, Mutex, OnceLock};
++use std::thread::{self, JoinHandle as ThreadHandle, Thread};
+ use std::time::{Duration, Instant};
+ 
+ const PENDING: u8 = 0;
+ const FIRED: u8 = 1;
+ const CANCELLED: u8 = 2;
+-const TICK: Duration = Duration::from_millis(1);
++const LEVELS: usize = 8;
++const SLOTS: usize = 64;
++const INJECT_BATCH: usize = 16;
+ 
+-type Task = Box<dyn FnOnce() + Send + 'static>;
++static NEXT_PRODUCER: AtomicUsize = AtomicUsize::new(0);
+ 
+-struct Shared {
+-    queue: Mutex<VecDeque<Task>>,
+-    ready: Condvar,
+-    stopping: AtomicBool,
+-    outstanding: AtomicUsize,
+-    timers: Mutex<TimerRegistry>,
+-    timer_wake: Condvar,
++thread_local! {
++    static PRODUCER_QUEUE: usize = NEXT_PRODUCER.fetch_add(1, Ordering::Relaxed);
+ }
+ 
+-struct TimerRegistry {
+-    entries: Vec<Arc<TimerEntry>>,
+-    stopping: bool,
++type Task = Box<dyn FnOnce() + Send + 'static>;
++
++struct Worker {
++    sleeping: AtomicBool,
++    thread: OnceLock<Thread>,
+ }
+ 
+-struct TimerEntry {
+-    state: AtomicU8,
+-    deadline: Instant,
+-    task: Mutex<Option<Task>>,
++struct Shared {
++    workers: Vec<Worker>,
++    queues: Vec<Mutex<VecDeque<Task>>>,
++    injector: Mutex<VecDeque<Task>>,
++    outstanding: AtomicUsize,
++    sleepers: AtomicUsize,
++    stopping: AtomicBool,
++    done_lock: Mutex<()>,
++    done_cv: Condvar,
++    timers: Mutex<Wheel>,
++    timer_wake: Condvar,
++    timer_stopping: AtomicBool,
++    next_worker: AtomicUsize,
+ }
+ 
+ impl Shared {
+     fn finish_one(&self) {
+         if self.outstanding.fetch_sub(1, Ordering::SeqCst) == 1 {
+-            let _guard = self.queue.lock().unwrap();
+-            self.ready.notify_all();
++            let _guard = self.done_lock.lock().unwrap();
++            self.done_cv.notify_all();
+         }
+     }
+ }
+@@ -51,13 +67,16 @@ impl Shared {
+ struct JoinState<T> {
+     slot: Mutex<Option<thread::Result<T>>>,
+     ready: Condvar,
++    waiting: AtomicBool,
+ }
+ 
+ impl<T> JoinState<T> {
+     fn complete(&self, result: thread::Result<T>) {
+         let mut slot = self.slot.lock().unwrap();
+         *slot = Some(result);
+-        self.ready.notify_all();
++        if self.waiting.swap(false, Ordering::SeqCst) {
++            self.ready.notify_one();
++        }
+     }
+ }
+ 
+@@ -70,6 +89,7 @@ impl<T> JoinHandle<T> {
+     /// Waits for the task and returns its value, propagating a task panic to
+     /// the caller exactly like a standard thread join.
+     pub fn join(self) -> T {
++        self.state.waiting.store(true, Ordering::SeqCst);
+         let mut slot = self.state.slot.lock().unwrap();
+         loop {
+             if let Some(result) = slot.take() {
+@@ -83,10 +103,16 @@ impl<T> JoinHandle<T> {
+     }
+ }
+ 
++struct TimerEntry {
++    state: AtomicU8,
++    deadline: Instant,
++    due_tick: u64,
++    task: Mutex<Option<Task>>,
++}
++
+ /// A handle returned by Sedge::schedule_at.
+ pub struct TimerHandle {
+     entry: Arc<TimerEntry>,
+-    shared: Arc<Shared>,
+ }
+ 
+ impl TimerHandle {
+@@ -94,29 +120,82 @@ impl TimerHandle {
+     /// for the single successful cancellation; a timer that already fired, is
+     /// running, or was already cancelled returns false.
+     pub fn cancel(&self) -> bool {
+-        if self
+-            .entry
++        self.entry
+             .state
+             .compare_exchange(PENDING, CANCELLED, Ordering::SeqCst, Ordering::SeqCst)
+-            .is_err()
+-        {
+-            return false;
++            .is_ok()
++    }
++}
++
++struct Wheel {
++    levels: [Vec<Vec<Arc<TimerEntry>>>; LEVELS],
++    origin: Instant,
++    cur_tick: u64,
++    active: usize,
++}
++
++impl Wheel {
++    fn new(origin: Instant) -> Self {
++        Wheel {
++            levels: array::from_fn(|_| (0..SLOTS).map(|_| Vec::new()).collect()),
++            origin,
++            cur_tick: 0,
++            active: 0,
+         }
+-        let mut registry = self.shared.timers.lock().unwrap();
+-        if let Some(pos) = registry
+-            .entries
+-            .iter()
+-            .position(|candidate| Arc::ptr_eq(candidate, &self.entry))
+-        {
+-            registry.entries.swap_remove(pos);
++    }
++
++    fn insert(&mut self, entry: Arc<TimerEntry>) {
++        let due = entry.due_tick.max(self.cur_tick.saturating_add(1));
++        let delay = due.saturating_sub(self.cur_tick);
++        let mut level = 0usize;
++        while level + 1 < LEVELS && delay >= (1u64 << (6 * (level + 1))) {
++            level += 1;
++        }
++        let slot = ((due >> (6 * level)) & (SLOTS as u64 - 1)) as usize;
++        self.levels[level][slot].push(entry);
++        self.active += 1;
++    }
++
++    fn take_due(&mut self, tick: u64, fired: &mut Vec<Arc<TimerEntry>>) {
++        let slot = (tick & (SLOTS as u64 - 1)) as usize;
++        let entries = std::mem::take(&mut self.levels[0][slot]);
++        self.active -= entries.len();
++        for entry in entries {
++            if entry.state.load(Ordering::SeqCst) == CANCELLED {
++                continue;
++            }
++            if tick >= entry.due_tick && Instant::now() >= entry.deadline {
++                fired.push(entry);
++            } else {
++                self.insert(entry);
++            }
++        }
++    }
++
++    fn advance_to(&mut self, target: u64, fired: &mut Vec<Arc<TimerEntry>>) {
++        while self.cur_tick < target {
++            self.cur_tick += 1;
++            let tick = self.cur_tick;
++            for level in (1..LEVELS).rev() {
++                let span = 1u64 << (6 * level);
++                if tick % span == 0 {
++                    let slot = ((tick >> (6 * level)) & (SLOTS as u64 - 1)) as usize;
++                    let entries = std::mem::take(&mut self.levels[level][slot]);
++                    self.active -= entries.len();
++                    for entry in entries {
++                        self.insert(entry);
++                    }
++                }
++            }
++            self.take_due(tick, fired);
+         }
+-        true
+     }
+ }
+ 
+ /// A fixed-size multi-worker runtime with immediate and delayed tasks.
+ pub struct Sedge {
+     shared: Arc<Shared>,
++    origin: Instant,
+     workers: Vec<ThreadHandle<()>>,
+     timer: Option<ThreadHandle<()>>,
+     stopped: bool,
+@@ -127,23 +206,39 @@ impl Sedge {
+     /// least one) and one timer thread.
+     pub fn new(workers: usize) -> Self {
+         let count = workers.max(1);
++        let mut worker_slots = Vec::with_capacity(count);
++        for _ in 0..count {
++            worker_slots.push(Worker {
++                sleeping: AtomicBool::new(false),
++                thread: OnceLock::new(),
++            });
++        }
++        let queue_count = (count * 2).max(2);
++        let mut queues = Vec::with_capacity(queue_count);
++        for _ in 0..queue_count {
++            queues.push(Mutex::new(VecDeque::new()));
++        }
++        let origin = Instant::now();
+         let shared = Arc::new(Shared {
+-            queue: Mutex::new(VecDeque::new()),
+-            ready: Condvar::new(),
+-            stopping: AtomicBool::new(false),
++            workers: worker_slots,
++            queues,
++            injector: Mutex::new(VecDeque::new()),
+             outstanding: AtomicUsize::new(0),
+-            timers: Mutex::new(TimerRegistry {
+-                entries: Vec::new(),
+-                stopping: false,
+-            }),
++            sleepers: AtomicUsize::new(0),
++            stopping: AtomicBool::new(false),
++            done_lock: Mutex::new(()),
++            done_cv: Condvar::new(),
++            timers: Mutex::new(Wheel::new(origin)),
+             timer_wake: Condvar::new(),
++            timer_stopping: AtomicBool::new(false),
++            next_worker: AtomicUsize::new(0),
+         });
+         let mut threads = Vec::with_capacity(count);
+         for index in 0..count {
+             let worker_shared = Arc::clone(&shared);
+             let handle = thread::Builder::new()
+                 .name(format!("sedge-worker-{index}"))
+-                .spawn(move || worker_loop(worker_shared))
++                .spawn(move || worker_loop(worker_shared, index))
+                 .expect("failed to spawn a Sedge worker");
+             threads.push(handle);
+         }
+@@ -154,6 +249,7 @@ impl Sedge {
+             .expect("failed to spawn the Sedge timer thread");
+         Sedge {
+             shared,
++            origin,
+             workers: threads,
+             timer: Some(timer),
+             stopped: false,
+@@ -171,18 +267,17 @@ impl Sedge {
+         let state = Arc::new(JoinState {
+             slot: Mutex::new(None),
+             ready: Condvar::new(),
++            waiting: AtomicBool::new(false),
+         });
+         let state_for_task = Arc::clone(&state);
+-        let shared = Arc::clone(&self.shared);
+         self.shared.outstanding.fetch_add(1, Ordering::SeqCst);
+         let wrapped: Task = Box::new(move || {
+             let result = catch_unwind(AssertUnwindSafe(task));
+             state_for_task.complete(result);
+-            shared.finish_one();
+         });
+-        let mut queue = self.shared.queue.lock().unwrap();
+-        queue.push_back(wrapped);
+-        self.shared.ready.notify_all();
++        let queue_count = self.shared.queues.len();
++        let queue = PRODUCER_QUEUE.with(|id| *id) % queue_count;
++        push_queue(&self.shared, queue, wrapped);
+         JoinHandle { state }
+     }
+ 
+@@ -193,19 +288,23 @@ impl Sedge {
+     where
+         F: FnOnce() + Send + 'static,
+     {
++        let due_tick = ceil_tick(self.origin, deadline);
+         let entry = Arc::new(TimerEntry {
+             state: AtomicU8::new(PENDING),
+             deadline,
++            due_tick,
+             task: Mutex::new(Some(Box::new(task))),
+         });
+-        let mut registry = self.shared.timers.lock().unwrap();
+-        registry.entries.push(Arc::clone(&entry));
+-        drop(registry);
+-        self.shared.timer_wake.notify_all();
+-        TimerHandle {
+-            entry,
+-            shared: Arc::clone(&self.shared),
++        let was_empty = {
++            let mut wheel = self.shared.timers.lock().unwrap();
++            let was_empty = wheel.active == 0;
++            wheel.insert(Arc::clone(&entry));
++            was_empty
++        };
++        if was_empty {
++            self.shared.timer_wake.notify_all();
+         }
++        TimerHandle { entry }
+     }
+ 
+     /// Stops accepting work, drops timers that have not fired, waits until
+@@ -221,15 +320,25 @@ impl Sedge {
+         }
+         self.stopped = true;
+         self.shared.stopping.store(true, Ordering::SeqCst);
++        self.shared.timer_stopping.store(true, Ordering::SeqCst);
+         {
+-            let mut registry = self.shared.timers.lock().unwrap();
+-            registry.stopping = true;
++            let _guard = self.shared.timers.lock().unwrap();
+         }
+         self.shared.timer_wake.notify_all();
+-        self.shared.ready.notify_all();
+         if let Some(timer) = self.timer.take() {
+             let _ = timer.join();
+         }
++        {
++            let mut guard = self.shared.done_lock.lock().unwrap();
++            while self.shared.outstanding.load(Ordering::SeqCst) != 0 {
++                guard = self.shared.done_cv.wait(guard).unwrap();
++            }
++        }
++        for worker in &self.shared.workers {
++            if let Some(thread) = worker.thread.get() {
++                thread.unpark();
++            }
++        }
+         for worker in self.workers.drain(..) {
+             let _ = worker.join();
+         }
+@@ -242,86 +351,171 @@ impl Drop for Sedge {
+     }
+ }
+ 
+-fn worker_loop(shared: Arc<Shared>) {
+-    loop {
+-        let task = {
+-            let mut queue = shared.queue.lock().unwrap();
+-            loop {
+-                if let Some(task) = queue.pop_front() {
+-                    break Some(task);
+-                }
+-                if shared.stopping.load(Ordering::SeqCst)
+-                    && shared.outstanding.load(Ordering::SeqCst) == 0
+-                {
+-                    break None;
+-                }
+-                queue = shared.ready.wait(queue).unwrap();
++fn ceil_tick(origin: Instant, deadline: Instant) -> u64 {
++    let duration = deadline.saturating_duration_since(origin);
++    let nanos = duration.as_nanos();
++    ((nanos + 999_999) / 1_000_000) as u64
++}
++
++fn floor_tick(origin: Instant, now: Instant) -> u64 {
++    now.saturating_duration_since(origin).as_millis() as u64
++}
++
++fn push_queue(shared: &Arc<Shared>, queue_index: usize, task: Task) {
++    shared.queues[queue_index].lock().unwrap().push_back(task);
++    wake_one(shared);
++}
++
++fn wake_one(shared: &Arc<Shared>) {
++    if shared.sleepers.load(Ordering::SeqCst) == 0 {
++        return;
++    }
++    let count = shared.workers.len();
++    let start = shared.next_worker.fetch_add(1, Ordering::Relaxed) % count;
++    for offset in 0..count {
++        let worker = &shared.workers[(start + offset) % count];
++        if worker.sleeping.swap(false, Ordering::SeqCst) {
++            if let Some(thread) = worker.thread.get() {
++                thread.unpark();
+             }
+-        };
+-        match task {
+-            Some(task) => task(),
+-            None => return,
++            break;
++        }
++    }
++}
++
++fn push_injector(shared: &Arc<Shared>, task: Task) {
++    shared.injector.lock().unwrap().push_back(task);
++    wake_one(shared);
++}
++
++fn has_work(shared: &Arc<Shared>) -> bool {
++    for offset in 0..shared.queues.len() {
++        let queue = &shared.queues[offset];
++        if !queue.lock().unwrap().is_empty() {
++            return true;
+         }
+     }
++    !shared.injector.lock().unwrap().is_empty()
+ }
+ 
++fn next_task(shared: &Arc<Shared>, index: usize) -> Option<Task> {
++    let queue_count = shared.queues.len();
++    let own = index % queue_count;
++    {
++        let mut queue = shared.queues[own].lock().unwrap();
++        if let Some(task) = queue.pop_front() {
++            return Some(task);
++        }
++    }
++    for offset in 1..queue_count {
++        let victim = (own + offset) % queue_count;
++        let mut queue = shared.queues[victim].lock().unwrap();
++        let len = queue.len();
++        match len {
++            0 => {}
++            1 => return queue.pop_front(),
++            _ => {
++                let take = len / 2;
++                let stolen = queue.split_off(len - take);
++                drop(queue);
++                let mut mine = shared.queues[own].lock().unwrap();
++                mine.extend(stolen);
++                return mine.pop_front();
++            }
++        }
++    }
++    let mut injector = shared.injector.lock().unwrap();
++    let first = injector.pop_front()?;
++    let mut mine = shared.queues[own].lock().unwrap();
++    let batch = injector.len().min(INJECT_BATCH);
++    for _ in 0..batch {
++        if let Some(task) = injector.pop_front() {
++            mine.push_back(task);
++        }
++    }
++    drop(injector);
++    Some(first)
++}
++
++fn worker_loop(shared: Arc<Shared>, index: usize) {
++    let worker = &shared.workers[index];
++    let _ = worker.thread.set(thread::current());
++    loop {
++        if let Some(task) = next_task(&shared, index) {
++            task();
++            shared.finish_one();
++            continue;
++        }
++        if shared.stopping.load(Ordering::SeqCst) && shared.outstanding.load(Ordering::SeqCst) == 0
++        {
++            return;
++        }
++        worker.sleeping.store(true, Ordering::SeqCst);
++        shared.sleepers.fetch_add(1, Ordering::SeqCst);
++        if has_work(&shared) {
++            shared.sleepers.fetch_sub(1, Ordering::SeqCst);
++            worker.sleeping.store(false, Ordering::SeqCst);
++            continue;
++        }
++        if shared.stopping.load(Ordering::SeqCst) && shared.outstanding.load(Ordering::SeqCst) == 0
++        {
++            shared.sleepers.fetch_sub(1, Ordering::SeqCst);
++            worker.sleeping.store(false, Ordering::SeqCst);
++            return;
++        }
++        thread::park();
++        worker.sleeping.store(false, Ordering::SeqCst);
++        shared.sleepers.fetch_sub(1, Ordering::SeqCst);
++    }
++}
+ fn timer_loop(shared: Arc<Shared>) {
+     loop {
+-        let fired = {
+-            let mut registry = shared.timers.lock().unwrap();
+-            if registry.stopping {
+-                return;
++        let mut fired: Vec<Arc<TimerEntry>> = Vec::new();
++        {
++            let mut wheel = shared.timers.lock().unwrap();
++            if shared.timer_stopping.load(Ordering::SeqCst) {
++                break;
+             }
+-            let now = Instant::now();
+-            let mut fired = Vec::new();
+-            let mut index = 0;
+-            while index < registry.entries.len() {
+-                if now >= registry.entries[index].deadline {
+-                    let entry = registry.entries.swap_remove(index);
+-                    if entry
+-                        .state
+-                        .compare_exchange(PENDING, FIRED, Ordering::SeqCst, Ordering::SeqCst)
+-                        .is_ok()
+-                    {
+-                        fired.push(entry);
+-                    }
+-                } else {
+-                    index += 1;
++            let now_tick = floor_tick(wheel.origin, Instant::now());
++            if wheel.active == 0 {
++                wheel.cur_tick = now_tick;
++                drop(wheel);
++                let wheel = shared.timers.lock().unwrap();
++                if shared.timer_stopping.load(Ordering::SeqCst) {
++                    break;
++                }
++                if wheel.active == 0 {
++                    drop(shared.timer_wake.wait(wheel).unwrap());
+                 }
++                continue;
+             }
+-            fired
+-        };
++            wheel.advance_to(now_tick, &mut fired);
++        }
+         for entry in fired {
+-            let task = entry.task.lock().unwrap().take();
+-            if let Some(task) = task {
+-                let shared_timer = Arc::clone(&shared);
+-                shared.outstanding.fetch_add(1, Ordering::SeqCst);
+-                let wrapped: Task = Box::new(move || {
+-                    let _ = catch_unwind(AssertUnwindSafe(task));
+-                    shared_timer.finish_one();
+-                });
+-                let mut queue = shared.queue.lock().unwrap();
+-                queue.push_back(wrapped);
+-                shared.ready.notify_all();
++            if entry
++                .state
++                .compare_exchange(PENDING, FIRED, Ordering::SeqCst, Ordering::SeqCst)
++                .is_ok()
++            {
++                if let Some(task) = entry.task.lock().unwrap().take() {
++                    shared.outstanding.fetch_add(1, Ordering::SeqCst);
++                    let wrapped: Task = Box::new(move || {
++                        let _ = catch_unwind(AssertUnwindSafe(task));
++                    });
++                    push_injector(&shared, wrapped);
++                }
+             }
+         }
+-        let registry = shared.timers.lock().unwrap();
+-        if registry.stopping {
+-            return;
++        let wheel = shared.timers.lock().unwrap();
++        if shared.timer_stopping.load(Ordering::SeqCst) {
++            break;
+         }
+-        let next = registry.entries.iter().map(|entry| entry.deadline).min();
+-        match next {
+-            Some(deadline) => {
+-                let now = Instant::now();
+-                if deadline <= now {
+-                    continue;
+-                }
+-                let wait = deadline.saturating_duration_since(now).min(TICK);
+-                drop(shared.timer_wake.wait_timeout(registry, wait).unwrap());
+-            }
+-            None => {
+-                drop(shared.timer_wake.wait(registry).unwrap());
+-            }
++        if wheel.active == 0 {
++            drop(shared.timer_wake.wait(wheel).unwrap());
++        } else {
++            let next = wheel.origin + Duration::from_millis(wheel.cur_tick + 1);
++            let wait = next.saturating_duration_since(Instant::now());
++            drop(shared.timer_wake.wait_timeout(wheel, wait).unwrap());
+         }
+     }
+ }
+diff --git a/tests/contract_extra.rs b/tests/contract_extra.rs
+new file mode 100755
+index 0000000..e4797d8
+--- /dev/null
++++ b/tests/contract_extra.rs
+@@ -0,0 +1,97 @@
++//! Additional black-box public-API tests shipped with the reference solution.
++//! They pass on the starter and on the reference, and each of them fails on at
++//! least one of the three wrong implementations used by the test-quality score.
++
++use sedge::Sedge;
++use std::sync::atomic::{AtomicUsize, Ordering};
++use std::sync::{Arc, Condvar, Mutex};
++use std::time::{Duration, Instant};
++
++#[test]
++fn timer_does_not_fire_before_deadline() {
++    let runtime = Sedge::new(4);
++    let deadline = Instant::now() + Duration::from_millis(90);
++    let fired_at = Arc::new(Mutex::new(None));
++    let slot = Arc::clone(&fired_at);
++    let _handle = runtime.schedule_at(deadline, move || {
++        *slot.lock().unwrap() = Some(Instant::now());
++    });
++    for _ in 0..400 {
++        if fired_at.lock().unwrap().is_some() {
++            break;
++        }
++        std::thread::sleep(Duration::from_millis(5));
++    }
++    let observed = fired_at.lock().unwrap().expect("timer should fire");
++    assert!(
++        observed >= deadline,
++        "timer fired early by {:?}",
++        deadline.saturating_duration_since(observed)
++    );
++    runtime.shutdown();
++}
++
++#[test]
++fn cancel_after_start_returns_false() {
++    let runtime = Sedge::new(4);
++    let (tx, rx) = std::sync::mpsc::channel();
++    let handle = runtime.schedule_at(Instant::now() + Duration::from_millis(10), move || {
++        let _ = tx.send(());
++        std::thread::sleep(Duration::from_millis(20));
++    });
++    rx.recv_timeout(Duration::from_secs(5))
++        .expect("timer task should start");
++    assert!(
++        !handle.cancel(),
++        "a timer whose task already started must not be cancellable"
++    );
++    runtime.shutdown();
++}
++
++#[test]
++fn shutdown_runs_accepted_tasks_queued_behind_blockers() {
++    let runtime = Arc::new(Sedge::new(4));
++    let gate = Arc::new((Mutex::new(0usize), Condvar::new()));
++    let started = Arc::new(AtomicUsize::new(0));
++    for _ in 0..4 {
++        let gate = Arc::clone(&gate);
++        let started = Arc::clone(&started);
++        let _ = runtime.spawn(move || {
++            started.fetch_add(1, Ordering::SeqCst);
++            let mut guard = gate.0.lock().unwrap();
++            while *guard == 0 {
++                guard = gate.1.wait(guard).unwrap();
++            }
++        });
++    }
++    while started.load(Ordering::SeqCst) < 4 {
++        std::thread::sleep(Duration::from_millis(2));
++    }
++    let counter = Arc::new(AtomicUsize::new(0));
++    for _ in 0..200 {
++        let counter = Arc::clone(&counter);
++        let _ = runtime.spawn(move || {
++            counter.fetch_add(1, Ordering::SeqCst);
++        });
++    }
++    let stopper_runtime = Arc::clone(&runtime);
++    drop(runtime);
++    let stopper = std::thread::spawn(move || {
++        let owned = Arc::try_unwrap(stopper_runtime)
++            .ok()
++            .expect("sole runtime owner");
++        owned.shutdown();
++    });
++    std::thread::sleep(Duration::from_millis(120));
++    {
++        let mut gate_state = gate.0.lock().unwrap();
++        *gate_state = 1;
++        gate.1.notify_all();
++    }
++    stopper.join().expect("shutdown thread");
++    assert_eq!(
++        counter.load(Ordering::SeqCst),
++        200,
++        "shutdown dropped accepted queued tasks"
++    );
++}
